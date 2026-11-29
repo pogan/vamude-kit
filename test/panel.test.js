@@ -3,6 +3,7 @@ const assert = require('node:assert');
 const { startApp, BROWSER } = require('./support/helpers');
 
 const ADMIN = { ...BROWSER, 'x-admin': '1' };
+const unescapeAttr = (v) => v.replace(/&#(\d+);/g, (_, n) => String.fromCharCode(Number(n)));
 
 test('bez zalogowanego admina: HTML przekierowuje do /kierownik, JSON 401', async (t) => {
   const a = await startApp();
@@ -105,7 +106,7 @@ test('sekcje aplikacji dla wybranego okresu; błąd sekcji nie psuje panelu', as
   assert.match(await res.text(), /Nie udało się policzyć/);
 });
 
-test('wykresy: dane w JSON, skrypty z vamude-kit bez logowania, dni bez ruchu jako zera', async (t) => {
+test('wykresy: dane w atrybutach, skrypty z vamude-kit bez logowania, dni bez ruchu jako zera', async (t) => {
   const a = await startApp();
   t.after(a.close);
   await a.get('/');
@@ -113,12 +114,13 @@ test('wykresy: dane w JSON, skrypty z vamude-kit bez logowania, dni bez ruchu ja
   await a.get('/o-nas');
   await a.settle();
   const html = await (await a.get('/kierownik/stats?from=2026-11-15&to=2026-11-18', ADMIN)).text();
-  assert.match(html, /<canvas id="vk-daily"/);
   assert.match(html, /<script src="\/kierownik\/stats\/chart\.js\?v=[\d.]+" defer>/);
-  const json = JSON.parse(html.match(/<script type="application\/json" id="vk-stats">(.*?)<\/script>/)[1]);
-  assert.deepEqual(json.daily.days, ['2026-11-15', '2026-11-16', '2026-11-17', '2026-11-18']);
-  assert.deepEqual(json.daily.pageviews, [0, 1, 0, 1]);
-  assert.deepEqual(json.rankings.pages.rows.map((r) => r.name).sort(), ['/', '/o-nas']);
+  const charts = [...html.matchAll(/data-vk-chart="([^"]*)"/g)].map((m) => JSON.parse(unescapeAttr(m[1])));
+  const daily = charts.find((c) => c.kind === 'lines');
+  assert.deepEqual(daily.labels, ['2026-11-15', '2026-11-16', '2026-11-17', '2026-11-18']);
+  assert.deepEqual(daily.series[0], { label: 'Odsłony', data: [0, 1, 0, 1] });
+  const pages = charts.find((c) => c.kind === 'bars' && c.labels.includes('/o-nas'));
+  assert.deepEqual(pages.labels.sort(), ['/', '/o-nas']);
 
   for (const name of ['chart.js', 'panel.js']) {
     const res = await a.get(`/kierownik/stats/${name}`, {});
@@ -129,7 +131,7 @@ test('wykresy: dane w JSON, skrypty z vamude-kit bez logowania, dni bez ruchu ja
   assert.equal((await a.get('/kierownik/stats/inny.js', {})).status, 404);
 });
 
-test('nazwa strony z </script> nie zamyka bloku danych', async (t) => {
+test('nazwa źródła z HTML nie wychodzi poza atrybut wykresu', async (t) => {
   const a = await startApp();
   t.after(a.close);
   a.app.get('/x', (req, res) => res.send('<p>x</p>'));
@@ -152,4 +154,25 @@ test('Wszystko: powracające osoby jako „—”, bo cała historia to same now
   await a.settle();
   const later = await (await a.get('/kierownik/stats?from=2026-11-17&to=2026-11-18', ADMIN)).text();
   assert.match(later, /<b>1<\/b><span>Powracające osoby<\/span><\/div>/);
+});
+
+test('chartCard: wykres i tabela dla sekcji aplikacji, dane z zewnątrz escapowane', () => {
+  const { chartCard } = require('..');
+  const html = chartCard({
+    title: 'Sprzedaż <b>',
+    kind: 'columns',
+    labels: ['2026-11-24', '"><script>'],
+    series: [{ label: 'Brutto', data: [12.5, 0] }],
+    unit: 'pln',
+    table: '<table></table>',
+  });
+  assert.match(html, /<h2>Sprzedaż &#60;b&#62;<\/h2>/);
+  assert.doesNotMatch(html, /"><script>/);
+  const cfg = JSON.parse(unescapeAttr(html.match(/data-vk-chart="([^"]*)"/)[1]));
+  assert.equal(cfg.unit, 'pln');
+  assert.deepEqual(cfg.labels, ['2026-11-24', '"><script>']);
+  assert.match(html, /<details><summary>Tabela<\/summary><table><\/table><\/details>/);
+  assert.match(chartCard({ title: 'Pusto', labels: ['a'], series: [{ label: 'x', data: [0] }] }), /Brak danych/);
+  assert.throws(() => chartCard({ title: 'x', kind: 'pie' }), /nieznany rodzaj/);
+  assert.throws(() => chartCard({ title: 'x', series: [1, 2, 3, 4].map((i) => ({ label: `${i}`, data: [i] })) }), /najwyżej 3/);
 });
