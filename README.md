@@ -97,6 +97,12 @@ Panel: kafelek „Odsłony z pomiarem ekranu”, tabela „Na czym oglądają st
 przeglądarka · szerokość okna) oraz urządzenia, systemy, przeglądarki, szerokość okna i ekrany z udziałem
 w osobach. JSON: `systems`, `viewports`, `screens`, `combos`, `measuredPageviews`.
 
+Wykresy (od 2.3.0): Chart.js 4 (MIT) z zależności pakietu, serwowany przez panel pod `<panelPath>/chart.js`
+razem z `<panelPath>/panel.js` (bez logowania, same skrypty bez danych). Dane wykresów są w bloku JSON na stronie
+panelu, CSP panelu: `script-src 'self'`, nic z zewnątrz. „Dzień po dniu” to linie odsłon, wizyt i osób
+(dni bez ruchu jako zero), rankingi to poziome słupki osób z podpowiedzią (udział, odsłony); każda sekcja ma
+tabelę pod „Tabela”. Dla okresu obejmującego całą historię kafelek „Powracające osoby” pokazuje „—”.
+
 Odwiedzający = `HMAC-SHA256(sekret, IP + rodzina przeglądarki + system)`, sekret losowy i stały w `vk_meta`.
 Wizyta kończy się po 30 min przerwy. Dane nie są kasowane automatycznie (przegląd RODO: ręcznie, osobna procedura).
 
