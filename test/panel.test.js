@@ -81,7 +81,7 @@ test('panel nadpisuje restrykcyjne CSP aplikacji (helmet przed panelem)', async 
   const base = `http://127.0.0.1:${server.address().port}`;
   const panel = await fetch(`${base}/kierownik/stats`);
   assert.equal(panel.status, 200);
-  assert.match(panel.headers.get('content-security-policy'), /^default-src 'none'; style-src 'unsafe-inline'/);
+  assert.match(panel.headers.get('content-security-policy'), /^default-src 'none'; script-src 'self'; style-src 'unsafe-inline'/);
   assert.equal((await fetch(`${base}/`)).headers.get('content-security-policy'), "default-src 'self'");
 });
 
@@ -103,4 +103,53 @@ test('sekcje aplikacji dla wybranego okresu; błąd sekcji nie psuje panelu', as
   const res = await b.get('/kierownik/stats', ADMIN);
   assert.equal(res.status, 200);
   assert.match(await res.text(), /Nie udało się policzyć/);
+});
+
+test('wykresy: dane w JSON, skrypty z vamude-kit bez logowania, dni bez ruchu jako zera', async (t) => {
+  const a = await startApp();
+  t.after(a.close);
+  await a.get('/');
+  a.clock.now += 2 * 86400000;
+  await a.get('/o-nas');
+  await a.settle();
+  const html = await (await a.get('/kierownik/stats?from=2026-11-15&to=2026-11-18', ADMIN)).text();
+  assert.match(html, /<canvas id="vk-daily"/);
+  assert.match(html, /<script src="\/kierownik\/stats\/chart\.js\?v=[\d.]+" defer>/);
+  const json = JSON.parse(html.match(/<script type="application\/json" id="vk-stats">(.*?)<\/script>/)[1]);
+  assert.deepEqual(json.daily.days, ['2026-11-15', '2026-11-16', '2026-11-17', '2026-11-18']);
+  assert.deepEqual(json.daily.pageviews, [0, 1, 0, 1]);
+  assert.deepEqual(json.rankings.pages.rows.map((r) => r.name).sort(), ['/', '/o-nas']);
+
+  for (const name of ['chart.js', 'panel.js']) {
+    const res = await a.get(`/kierownik/stats/${name}`, {});
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get('content-type'), /^text\/javascript/);
+    assert.ok((await res.text()).length > 1000);
+  }
+  assert.equal((await a.get('/kierownik/stats/inny.js', {})).status, 404);
+});
+
+test('nazwa strony z </script> nie zamyka bloku danych', async (t) => {
+  const a = await startApp();
+  t.after(a.close);
+  a.app.get('/x', (req, res) => res.send('<p>x</p>'));
+  await a.get('/?utm_source=%3C/script%3E%3Cb%3E');
+  await a.settle();
+  const html = await (await a.get('/kierownik/stats?okres=dzis', ADMIN)).text();
+  assert.doesNotMatch(html, /<\/script><b>/);
+});
+
+test('Wszystko: powracające osoby jako „—”, bo cała historia to same nowe osoby', async (t) => {
+  const a = await startApp();
+  t.after(a.close);
+  await a.get('/');
+  await a.settle();
+  const all = await (await a.get('/kierownik/stats?okres=wszystko', ADMIN)).text();
+  assert.match(all, /<b>—<\/b><span>Powracające osoby<\/span><small>nie dotyczy całej historii/);
+  // Okres zaczęty po pierwszym dniu danych: ta sama osoba wraca.
+  a.clock.now += 2 * 86400000;
+  await a.get('/');
+  await a.settle();
+  const later = await (await a.get('/kierownik/stats?from=2026-11-17&to=2026-11-18', ADMIN)).text();
+  assert.match(later, /<b>1<\/b><span>Powracające osoby<\/span><\/div>/);
 });
